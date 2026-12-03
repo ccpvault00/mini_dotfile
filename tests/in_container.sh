@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs as root inside a throwaway container (see tests/docker.sh): install the tools a typical
-# server has, then run the suite as a fresh non-root user, like a new account on a shared server.
+# server has (stow on Debian/Ubuntu; rocky has none in its base repos, which exercises the fallback),
+# then run the suite as a fresh non-root user, like a new account on a shared server.
 set -euo pipefail
 
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq >/dev/null
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tmux git zsh procps >/dev/null 2>&1
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tmux git zsh procps stow >/dev/null 2>&1
 elif command -v dnf >/dev/null 2>&1; then
   dnf install -y -q tmux git zsh procps-ng diffutils >/dev/null
 else

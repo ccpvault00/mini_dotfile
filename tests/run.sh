@@ -2,7 +2,14 @@
 # Test suite: bash tests/run.sh   (SKIP_NVIM=1 skips the Neovim plugin test, which needs network)
 set -uo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+# Tests run against a copy: a test writing through a symlink can then never touch the working tree.
+REPO="$T/repo"
+mkdir -p "$REPO"
+cp -r "$SRC/." "$REPO/"
+rm -rf "$REPO/.git"
 PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'ok    %s\n' "$1"; }
@@ -12,119 +19,193 @@ check() { # check NAME CMD...
   shift
   if out="$("$@" 2>&1)"; then ok "$name"; else bad "$name" "$out"; fi
 }
+expect() { # expect NAME EXPECTED ACTUAL
+  if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected: $2"$'\n'"got:      $3"; fi
+}
 skip() { printf 'skip  %s (%s)\n' "$1" "$2"; }
+have() { command -v "$1" >/dev/null 2>&1; }
 
-echo "== environment: $(bash --version | head -1); $(tmux -V 2>/dev/null || echo 'no tmux'); $(git --version)"
+RC="shell/.config/mini_dotfile/rc.sh"
+GITCFG="git/.config/git/config"
+TMUXCFG="tmux/.config/tmux/tmux.conf"
+NVIMDIR="nvim/.config/nvim"
+
+echo "== environment: $(bash --version | head -1); $(tmux -V 2>/dev/null || echo 'no tmux'); $(git --version); $(stow --version 2>/dev/null | head -1 || echo 'no stow')"
 
 # --- 1. syntax ---
-for f in install.sh uninstall.sh tests/run.sh tests/docker.sh tests/in_container.sh shell/rc.sh; do
-  check "bash -n $f" bash -n "$REPO/$f"
-done
-if command -v zsh >/dev/null 2>&1; then check "zsh -n shell/rc.sh" zsh -n "$REPO/shell/rc.sh"; else skip "zsh -n shell/rc.sh" "no zsh"; fi
-if command -v shellcheck >/dev/null 2>&1; then
-  check "shellcheck" shellcheck -x "$REPO/install.sh" "$REPO/uninstall.sh" "$REPO/shell/rc.sh" "$REPO/tests/run.sh" "$REPO/tests/docker.sh"
+SCRIPTS=(install.sh uninstall.sh tests/run.sh tests/docker.sh tests/in_container.sh "$RC")
+for f in "${SCRIPTS[@]}"; do check "bash -n $f" bash -n "$REPO/$f"; done
+if have zsh; then check "zsh -n $RC" zsh -n "$REPO/$RC"; else skip "zsh -n $RC" "no zsh"; fi
+if have shellcheck; then
+  check "shellcheck" bash -c "cd '$REPO' && shellcheck -x ${SCRIPTS[*]}"
 else
   skip "shellcheck" "not installed"
 fi
 
-# --- 2. git config parses and keeps no identity / no plain-text credential store ---
-check "git parses git/gitconfig" git config -f "$REPO/git/gitconfig" --list
-check "gitconfig sets no user identity" bash -c "! git config -f '$REPO/git/gitconfig' --get-regexp '^user\.'"
-check "gitconfig never uses credential store" bash -c "! git config -f '$REPO/git/gitconfig' --get-all credential.helper | grep -qw store"
+# --- 2. git config parses, holds no identity and no plain-text credential store ---
+check "git parses $GITCFG" git config -f "$REPO/$GITCFG" --list
+check "git config sets no user identity" bash -c "! git config -f '$REPO/$GITCFG' --get-regexp '^user\.'"
+check "git config never uses credential store" bash -c "! git config -f '$REPO/$GITCFG' --get-all credential.helper | grep -qw store"
 
 # --- 3. tmux loads the config without errors ---
-if command -v tmux >/dev/null 2>&1; then
-  sock="mini_dotfile_test_$$"
-  tmux_out="$(tmux -L "$sock" -f /dev/null new-session -d \; source-file "$REPO/tmux/tmux.conf" 2>&1)"
-  tmux_rc=$?
+if have tmux; then
+  sock="mdf_src_$$"
+  out="$(tmux -L "$sock" -f /dev/null new-session -d \; source-file "$REPO/$TMUXCFG" 2>&1)"
+  rc=$?
   prefix="$(tmux -L "$sock" show -gv prefix 2>&1)"
   tmux -L "$sock" kill-server >/dev/null 2>&1
-  if [ $tmux_rc -eq 0 ] && [ -z "$tmux_out" ]; then ok "tmux sources tmux.conf cleanly"; else bad "tmux sources tmux.conf cleanly" "$tmux_out"; fi
-  if [ "$prefix" = "C-a" ]; then ok "tmux prefix is C-a"; else bad "tmux prefix is C-a" "got: $prefix"; fi
+  if [ $rc -eq 0 ] && [ -z "$out" ]; then ok "tmux sources tmux.conf cleanly"; else bad "tmux sources tmux.conf cleanly" "$out"; fi
+  expect "tmux prefix is C-a" "C-a" "$prefix"
 else
   skip "tmux config" "no tmux"
 fi
 
-# --- 4. install / re-install / uninstall in a throwaway HOME ---
-T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
-H="$T/home"
-mkdir -p "$H/.config"
-printf 'export MY_OWN=1\n' >"$H/.bashrc"
-printf '[user]\n\tname = Someone\n[alias]\n\tst = status -sb\n' >"$H/.gitconfig"
+# --- helpers for throwaway homes ---
+H=""
+new_home() { # new_home NAME: fresh HOME with some pre-existing user config
+  H="$T/$1"
+  mkdir -p "$H"
+  printf 'export MY_OWN=1\n' >"$H/.bashrc"
+  printf '[user]\n\tname = Someone\n[alias]\n\tst = status -sb\n' >"$H/.gitconfig"
+}
+NOSTOW_PATH="$T/nostow-bin"
+mkdir -p "$NOSTOW_PATH"
+# PATH without stow: link every tool we need except stow into one directory.
+for tool in bash sh env git tmux awk sed grep sort readlink dirname basename mkdir ln rm rmdir mv cat touch mktemp tail head date printf cmp ls ps; do
+  p="$(command -v "$tool" 2>/dev/null)" && [ -n "$p" ] && [ -x "$p" ] && ln -sf "$p" "$NOSTOW_PATH/$tool"
+done
+in_home() { env -i HOME="$H" PATH="${HPATH:-$PATH}" TERM=dumb "$@"; }
+# Globbing, not find: the rocky image has no findutils, and a missing tool must not make checks pass vacuously.
+links() { (cd "$H" && shopt -s globstar dotglob nullglob && for l in **; do [ -L "$l" ] && printf '%s -> %s\n' "$l" "$(readlink "$l")"; done); }
+package_files() { (cd "$REPO/$1" && shopt -s globstar dotglob nullglob && for f in **; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"; done); }
+expect "package file list: 4 files" "4" "$(for p in shell git tmux nvim; do package_files "$p"; done | wc -l | tr -d ' ')"
+tmux_prefix() {
+  local sock="mdf_$$_$RANDOM" out
+  out="$(in_home tmux -L "$sock" new-session -d \; show -gv prefix 2>&1)"
+  in_home tmux -L "$sock" kill-server >/dev/null 2>&1
+  printf '%s' "$out"
+}
+expected_tmux_block() { # 1 if install.sh must add the ~/.tmux.conf block for this tmux
+  local v
+  v="$(tmux -V 2>/dev/null | sed -E 's/^tmux (next-)?//; s/[^0-9.].*$//')"
+  [ -n "$v" ] || { echo 0; return; }
+  awk -v v="$v" 'BEGIN { split(v, a, "."); print (((a[1] + 0) > 3 || ((a[1] + 0) == 3 && (a[2] + 0) >= 1)) ? 0 : 1) }'
+}
+count_blocks() { grep -c '^# >>> mini_dotfile >>>$' "$1" 2>/dev/null || true; }
+verify_installed() { # verify_installed LABEL
+  local label="$1" f pkg missing="" got
+  for pkg in shell git tmux nvim; do
+    while IFS= read -r f; do
+      [ -L "$H/$f" ] && [ "$(readlink -f "$H/$f")" = "$(readlink -f "$REPO/$pkg/$f")" ] || missing="$missing $f"
+      case "$(readlink "$H/$f")" in /*) missing="$missing $f(absolute)" ;; esac
+    done < <(package_files "$pkg")
+  done
+  expect "$label: every package file linked, relative" "" "$missing"
+  expect "$label: own .bashrc line kept" "export MY_OWN=1" "$(head -1 "$H/.bashrc")"
+  expect "$label: git reads ~/.config/git/config (alias.lg)" "yes" "$(cd "$H" && in_home git config --get alias.lg >/dev/null && echo yes)"
+  expect "$label: user's ~/.gitconfig alias wins" "status -sb" "$(cd "$H" && in_home git config --get alias.st)"
+  # tail: distro banners (Ubuntu's sudo hint) also print in interactive shells.
+  got="$(in_home bash -ic 'alias ll >/dev/null && type -t ta' 2>/dev/null | tail -n1)"
+  expect "$label: interactive bash gets aliases and ta()" "function" "$got"
+  got="$(in_home bash -c '. ~/.bashrc; alias ll >/dev/null 2>&1 && echo leaked || echo quiet')"
+  expect "$label: non-interactive shell (scp/rsync) stays alias-free" "quiet" "$got"
+  if have tmux; then expect "$label: tmux started normally gets prefix C-a" "C-a" "$(tmux_prefix)"; fi
+}
+
+# --- 4. install.sh fallback (no stow) ---
+new_home fallback
 cp "$H/.bashrc" "$T/bashrc.orig"
 cp "$H/.gitconfig" "$T/gitconfig.orig"
-run_home() { env -i HOME="$H" PATH="$PATH" TERM=dumb "$@"; }
+HPATH="$NOSTOW_PATH"
+check "fallback: install.sh runs without stow" in_home bash "$REPO/install.sh"
+check "fallback: install.sh is idempotent" in_home bash "$REPO/install.sh"
+verify_installed "fallback"
+expect "fallback: one block in .bashrc" "1" "$(count_blocks "$H/.bashrc")"
+want="$(expected_tmux_block)"
+[ "$want" = 0 ] && want=""
+got="$(count_blocks "$H/.tmux.conf")"
+[ "$got" = 0 ] && got=""
+expect "fallback: ~/.tmux.conf block only where tmux needs it" "$want" "$got"
+links >"$T/links.fallback"
+check "fallback: uninstall.sh runs" in_home bash "$REPO/uninstall.sh"
+check "fallback: .bashrc restored byte-for-byte" cmp "$H/.bashrc" "$T/bashrc.orig"
+check "fallback: .gitconfig untouched" cmp "$H/.gitconfig" "$T/gitconfig.orig"
+expect "fallback: no links left" "" "$(links)"
+expect "fallback: emptied config dirs removed" "" "$(cd "$H" && ls -A .config 2>/dev/null)"
+unset HPATH
 
-check "install.sh runs" run_home bash "$REPO/install.sh"
-check "install.sh is idempotent" run_home bash "$REPO/install.sh"
-for f in .bashrc .gitconfig .tmux.conf; do
-  n="$(grep -c '^# >>> mini_dotfile >>>$' "$H/$f")"
-  if [ "$n" = 1 ]; then ok "one block in $f after two installs"; else bad "one block in $f after two installs" "found $n"; fi
+# --- 5. install.sh with stow: identical links ---
+if have stow; then
+  new_home withstow
+  check "stow: install.sh runs" in_home bash "$REPO/install.sh"
+  links >"$T/links.stow"
+  check "stow: links identical to the fallback's" diff "$T/links.fallback" "$T/links.stow"
+  verify_installed "stow"
+  check "stow: uninstall.sh removes stow's links" in_home bash "$REPO/uninstall.sh"
+  expect "stow: no links left" "" "$(links)"
+
+  # The README's stow-only route: stow + one line, no install.sh.
+  new_home stowonly
+  check "stow-only: stow --no-folding" in_home stow --no-folding -d "$REPO" -t "$H" shell git tmux nvim
+  echo '. ~/.config/mini_dotfile/rc.sh' >>"$H/.bashrc"
+  expect "stow-only: same links as install.sh" "$(cat "$T/links.stow")" "$(links)"
+  expect "stow-only: git alias.lg" "yes" "$(cd "$H" && in_home git config --get alias.lg >/dev/null && echo yes)"
+  check "stow-only: stow -D removes everything" in_home stow -D -d "$REPO" -t "$H" shell git tmux nvim
+  expect "stow-only: no links left" "" "$(links)"
+else
+  skip "install.sh with stow / stow-only route" "no stow"
+fi
+
+# --- 6. conflicts: an existing file skips its package; --force backs it up ---
+for mode in fallback stow; do
+  if [ $mode = stow ] && ! have stow; then continue; fi
+  HPATH="$PATH"
+  [ $mode = fallback ] && HPATH="$NOSTOW_PATH"
+  new_home "conflict-$mode"
+  mkdir -p "$H/.config/nvim"
+  echo '-- mine' >"$H/.config/nvim/init.lua"
+  out="$(in_home bash "$REPO/install.sh" 2>&1)"
+  expect "$mode conflict: own nvim config untouched" "-- mine" "$(cat "$H/.config/nvim/init.lua")"
+  expect "$mode conflict: message names the file" "yes" "$(printf '%s' "$out" | grep -q 'SKIPPED.*nvim/init.lua' && echo yes)"
+  expect "$mode conflict: other packages still linked" "yes" "$([ -L "$H/.config/git/config" ] && echo yes)"
+  in_home bash "$REPO/install.sh" --force nvim >/dev/null 2>&1
+  expect "$mode --force: linked and old file backed up" "yes" "$([ -L "$H/.config/nvim/init.lua" ] && grep -q mine "$H"/.config/nvim/init.lua.bak-* && echo yes)"
 done
-check "own .bashrc lines kept" grep -qx 'export MY_OWN=1' "$H/.bashrc"
-got="$(run_home git config --global --includes alias.lg)"
-if [ -n "$got" ]; then ok "git include active (alias.lg)"; else bad "git include active (alias.lg)"; fi
-got="$(run_home git config --global --includes alias.st)"
-if [ "$got" = "status -sb" ]; then ok "user's own git alias wins over include"; else bad "user's own git alias wins over include" "got: $got"; fi
-# shellcheck disable=SC2016  # expanded by the inner shell on purpose
-got="$(run_home bash -ic 'alias ll; type -t ta; echo "EDITOR=$EDITOR"' 2>/dev/null)"
-if printf '%s' "$got" | grep -q "alias ll=" && printf '%s' "$got" | grep -qx function; then
-  ok "interactive bash gets aliases and ta()"
-else
-  bad "interactive bash gets aliases and ta()" "$got"
-fi
-got="$(run_home bash -c '. ~/.bashrc; alias ll 2>&1 || echo none')"
-if [ "$got" = "none" ] || printf '%s' "$got" | grep -q 'not found'; then
-  ok "non-interactive shell (scp/rsync) stays quiet and alias-free"
-else
-  bad "non-interactive shell (scp/rsync) stays quiet and alias-free" "$got"
-fi
-if [ "$(readlink "$H/.config/nvim")" = "$REPO/nvim" ]; then ok "nvim config linked"; else bad "nvim config linked"; fi
-if command -v tmux >/dev/null 2>&1; then
-  sock="mini_dotfile_home_$$"
-  out="$(run_home tmux -L "$sock" new-session -d \; show -gv prefix 2>&1)"
-  run_home tmux -L "$sock" kill-server >/dev/null 2>&1
-  if [ "$out" = "C-a" ]; then ok "tmux via ~/.tmux.conf gets prefix C-a"; else bad "tmux via ~/.tmux.conf gets prefix C-a" "$out"; fi
-fi
+unset HPATH
 
-# An existing nvim config is left alone unless --force-nvim.
-rm "$H/.config/nvim"
-mkdir -p "$H/.config/nvim"
-echo '-- mine' >"$H/.config/nvim/init.lua"
-run_home bash "$REPO/install.sh" >/dev/null 2>&1
-if [ -d "$H/.config/nvim" ] && [ ! -L "$H/.config/nvim" ]; then ok "existing nvim config not replaced"; else bad "existing nvim config not replaced"; fi
-run_home bash "$REPO/install.sh" --force-nvim >/dev/null 2>&1
-if [ -L "$H/.config/nvim" ] && ls -d "$H"/.config/nvim.bak-* >/dev/null 2>&1; then ok "--force-nvim backs up and links"; else bad "--force-nvim backs up and links"; fi
+# --- 7. tmux version detection (fake tmux binaries) ---
+for case in "tmux 2.6:1" "tmux 3.0a:1" "tmux 3.1:0" "tmux 3.4:0" "tmux next-3.6:0" "tmux 3.8:0"; do
+  ver="${case%:*}"
+  want="${case##*:}"
+  new_home "tmuxver-$RANDOM"
+  fake="$T/fake-$RANDOM"
+  mkdir -p "$fake"
+  printf '#!/bin/sh\necho "%s"\n' "$ver" >"$fake/tmux"
+  chmod +x "$fake/tmux"
+  HPATH="$fake:$NOSTOW_PATH" in_home bash "$REPO/install.sh" tmux >/dev/null 2>&1
+  got="$(count_blocks "$H/.tmux.conf")"
+  expect "'$ver': ~/.tmux.conf block = $want" "$want" "${got:-0}"
+done
 
-check "uninstall.sh runs" run_home bash "$REPO/uninstall.sh"
-check ".bashrc restored byte-for-byte" cmp "$H/.bashrc" "$T/bashrc.orig"
-check ".gitconfig restored byte-for-byte" cmp "$H/.gitconfig" "$T/gitconfig.orig"
-if [ ! -s "$H/.tmux.conf" ]; then ok ".tmux.conf left empty"; else bad ".tmux.conf left empty" "$(cat "$H/.tmux.conf")"; fi
-if [ ! -e "$H/.config/nvim" ]; then ok "nvim link removed"; else bad "nvim link removed"; fi
-
-# --- 5. Neovim loads every plugin headless without errors ---
+# --- 8. Neovim loads every plugin headless without errors ---
 if [ "${SKIP_NVIM:-0}" = 1 ]; then
   skip "nvim plugins" "SKIP_NVIM=1"
-elif ! command -v nvim >/dev/null 2>&1; then
+elif ! have nvim; then
   skip "nvim plugins" "no nvim"
 else
   N="$T/nvim"
   mkdir -p "$N/config"
-  ln -s "$REPO/nvim" "$N/config/nvim"
+  ln -s "$REPO/$NVIMDIR" "$N/config/nvim"
   nv() { env -i HOME="$N" XDG_CONFIG_HOME="$N/config" XDG_DATA_HOME="$N/data" XDG_STATE_HOME="$N/state" XDG_CACHE_HOME="$N/cache" PATH="$PATH" timeout 300 nvim --headless "$@"; }
-  out="$(nv '+Lazy! sync' +qa 2>&1)"
-  rc=$?
-  if [ $rc -eq 0 ]; then ok "nvim: lazy.nvim installs all plugins"; else bad "nvim: lazy.nvim installs all plugins" "$out"; fi
+  if out="$(nv '+Lazy! sync' +qa 2>&1)"; then ok "nvim: lazy.nvim installs all plugins"; else bad "nvim: lazy.nvim installs all plugins" "$out"; fi
   probe='lua local ok,err=true,{} for _,m in ipairs{"telescope.builtin","gitsigns","which-key","mini.surround","guess-indent"} do local s,e=pcall(require,m) if not s then ok=false table.insert(err,m..": "..tostring(e)) end end
 local cs=vim.g.colors_name or "none"
 if cs~="tokyonight-night" then ok=false table.insert(err,"colorscheme="..cs) end
 io.stdout:write(ok and "PLUGINS_OK\n" or ("PLUGINS_BAD "..table.concat(err,"; ").."\n"))'
   out="$(nv "+$probe" +qa 2>&1)"
   if printf '%s' "$out" | grep -q PLUGINS_OK && ! printf '%s' "$out" | grep -qi 'error'; then ok "nvim: plugins load, no errors"; else bad "nvim: plugins load, no errors" "$out"; fi
-  if [ ! -e "$REPO/nvim/lazy-lock.json" ] && [ -f "$N/data/nvim/lazy-lock.json" ]; then ok "nvim: lockfile kept out of the repo"; else bad "nvim: lockfile kept out of the repo"; fi
-  # Offline server: a git that always fails stands in for "no network", so lazy.nvim cannot be
-  # cloned -> warning, but options still apply and nvim exits 0.
+  if [ ! -e "$REPO/$NVIMDIR/lazy-lock.json" ] && [ ! -e "$SRC/$NVIMDIR/lazy-lock.json" ] && [ -f "$N/data/nvim/lazy-lock.json" ]; then ok "nvim: lockfile kept out of the repo"; else bad "nvim: lockfile kept out of the repo"; fi
+  # Offline server: a git that always fails stands in for "no network".
   rm -rf "$N/data"
   mkdir -p "$T/offline"
   printf '#!/bin/sh\necho "fatal: unable to access github.com" >&2\nexit 128\n' >"$T/offline/git"
@@ -136,6 +217,9 @@ io.stdout:write(ok and "PLUGINS_OK\n" or ("PLUGINS_BAD "..table.concat(err,"; ")
     bad "nvim: offline it warns and still applies options" "$out"
   fi
 fi
+
+# The working tree must be exactly as before the run.
+expect "working tree untouched by the tests" "" "$(cd "$SRC" && diff -r --exclude=.git "$SRC" "$REPO" 2>&1 | grep -v '^Only in '"$REPO" || true)"
 
 echo
 echo "$PASS passed, $FAIL failed"

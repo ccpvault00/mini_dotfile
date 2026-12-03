@@ -1,33 +1,52 @@
 # mini_dotfile
 
-Small, portable add-on settings for **bash/zsh, git, tmux and Neovim** on shared institutional servers.
+Small, portable settings for **bash/zsh, git, tmux and Neovim** on shared institutional servers.
 
-- **No sudo.** Everything lives in your home directory.
-- **Add-on, not replacement.** The installer adds one marked block to `~/.bashrc`, `~/.gitconfig` and `~/.tmux.conf`, and `uninstall.sh` removes exactly that block. Your own settings win over these.
-- **Works on old servers.** Tested on Ubuntu 18.04 (tmux 2.6, bash 4.4), Ubuntu 20.04, Ubuntu 24.04 and Rocky Linux 8.
-- **Nothing personal.** No identity, hosts or credentials. Set your git name and email per server.
+- **GNU stow packages.** Everything lives under `~/.config`, so nothing collides with the server's own `~/.bashrc` or `~/.gitconfig`.
+- **No sudo.** Stow, git, tmux and Neovim themselves can be installed without root as well (see [below](#installing-the-tools-without-sudo)).
+- **`install.sh` is the fallback** for servers without stow or with old tmux. It creates the same links and adds the two lines stow cannot.
+- **Tested** on Ubuntu 18.04 (tmux 2.6, bash 4.4), Ubuntu 20.04 and 24.04, and Rocky Linux 8 (no stow, no `find`).
+- **Nothing personal:** no identity, hosts or credentials.
 
 ## Install
 
 ```bash
 git clone https://github.com/ccpvault00/mini_dotfile.git ~/.mini_dotfile
-bash ~/.mini_dotfile/install.sh
-source ~/.bashrc
+cd ~/.mini_dotfile
 ```
 
-| File | What the installer does |
-|---|---|
-| `~/.bashrc` (and `~/.zshrc` if present) | appends a block that sources `shell/rc.sh` |
-| `~/.gitconfig` | prepends `[include] path = …/git/gitconfig` |
-| `~/.tmux.conf` | prepends `source-file …/tmux/tmux.conf` |
-| `~/.config/nvim` | links it to `nvim/`, **only if you have no Neovim config yet**. `--force-nvim` moves an existing config to `~/.config/nvim.bak-<time>` first. |
+**With stow:**
+```bash
+stow --no-folding -t ~ shell git tmux nvim
+echo '. ~/.config/mini_dotfile/rc.sh' >> ~/.bashrc
+```
+On **tmux older than 3.1**, or if you already have a `~/.tmux.conf`, also add this line, because tmux reads `~/.config/tmux/tmux.conf` only when 3.1+ finds no `~/.tmux.conf`:
+```bash
+echo 'source-file ~/.config/tmux/tmux.conf' >> ~/.tmux.conf
+```
+Always use `--no-folding`. Without it, stow may link a whole directory such as `~/.config/git` into the clone, and other programs would then write files into your repo.
 
-**Update:** `git -C ~/.mini_dotfile pull`. No reinstall is needed, because the blocks point into the clone.
-**Remove:** `bash ~/.mini_dotfile/uninstall.sh`, then `rm -rf ~/.mini_dotfile`.
+**Without stow, or to have all of that done for you:**
+```bash
+bash install.sh            # uses stow when installed, otherwise creates the same links itself
+bash install.sh nvim       # only some packages
+bash install.sh --force    # move conflicting files to <file>.bak-<time>, then link
+```
+If one of the target files already exists (for example your own `~/.config/nvim/init.lua`), that package is skipped and the others are still installed.
 
-## What you get
+**Update:** `git -C ~/.mini_dotfile pull`. The links point into the clone, so there's nothing to redo.
+**Remove:** `bash ~/.mini_dotfile/uninstall.sh`. It removes the links, whether stow or `install.sh` made them, and the lines it added. It lists any backups. Or by hand: `stow -D -t ~ shell git tmux nvim` and delete the line from `~/.bashrc`.
 
-### Shell (`shell/rc.sh`)
+## The packages
+
+| Package | Linked to | How the tool picks it up |
+|---|---|---|
+| `shell` | `~/.config/mini_dotfile/rc.sh` | one line in `~/.bashrc` / `~/.zshrc` sources it |
+| `git` | `~/.config/git/config` | git always reads it, then `~/.gitconfig`, so **your own settings win** |
+| `tmux` | `~/.config/tmux/tmux.conf` | tmux ≥ 3.1 reads it when there's no `~/.tmux.conf`; otherwise via one `source-file` line |
+| `nvim` | `~/.config/nvim/init.lua` | standard Neovim location |
+
+### Shell (`rc.sh`)
 Interactive shells only. `scp`, `rsync` and `sftp` stay silent.
 
 | | |
@@ -43,21 +62,22 @@ Interactive shells only. `scp`, `rsync` and `sftp` stay silent.
 
 It also adds `~/.local/bin` to PATH, keeps a 50k-line history shared across tmux panes, and runs `stty -ixon` so Ctrl+S no longer freezes the terminal.
 
-### git (`git/gitconfig`)
+### git
 Aliases: `st`, `co`, `cb`, `br`, `cm`, `cam`, `amend`, `ri`, `undo`, `unstage`, `last`, `lg` (graph log), `nx`, and `sizes [n]` (largest files).
 Defaults: `main` as initial branch, `push.autoSetupRemote`, `fetch.prune`, `rerere`, and moved-code colouring in diffs.
 **Credentials are cached in memory for 1 hour** (`credential.helper cache`). Never use `credential.helper store` on a shared machine: it writes your token to disk in plain text.
+Set your identity per server: `git config --global user.name "…"` and `git config --global user.email "…"`.
 
-### tmux (`tmux/tmux.conf`)
+### tmux
 - Prefix **Ctrl+A**. Mouse on, 50k-line scrollback, vi copy mode (`v` select, `y` copy).
 - **Copy over SSH reaches your laptop's clipboard** (OSC 52; most modern terminals support it).
 - Splits and new windows open in the current directory. `prefix r` reloads the config.
 - **Ctrl+H/J/K/L** move between tmux panes *and* Neovim splits. `prefix Ctrl+L` clears the screen.
 - The status bar shows the session name and the **hostname**, so you always know which server you are on.
 
-### Neovim (`nvim/init.lua`, needs Neovim ≥ 0.10)
+### Neovim (needs Neovim ≥ 0.10)
 A lean config with no LSP, Mason or treesitter, which need node, compilers and network access that shared servers often lack.
-Plugins (installed automatically on first start): tokyonight, vim-tmux-navigator, fugitive, gitsigns, telescope, which-key, mini (ai, surround, statusline), guess-indent.
+Plugins (installed automatically on first start): tokyonight, vim-tmux-navigator, fugitive, gitsigns, telescope, which-key, mini (ai, surround, statusline), guess-indent. The plugin lockfile is kept in `~/.local/share/nvim`, so your clone stays clean.
 If the server cannot reach GitHub, Neovim warns once and still starts with all options and keymaps.
 
 | Key (leader = Space) | |
@@ -69,32 +89,38 @@ If the server cannot reach GitHub, Neovim warns once and still starts with all o
 | `:Git` | fugitive |
 | `Esc Esc` (terminal) | leave terminal mode |
 
-Yanks go to your laptop's clipboard over SSH (OSC 52).
+## Installing the tools without sudo
 
-## Installing Neovim without sudo
+All four are on conda-forge (checked: stow 2.4.1, git 2.56.1, nvim 0.12.7, tmux 3.8).
+If the server has no conda, install [Miniforge](https://github.com/conda-forge/miniforge) into your home first; its installer needs no root.
 
-With conda (any server where you have miniconda/miniforge):
 ```bash
-conda create -n nvim --override-channels -c conda-forge nvim
-mkdir -p ~/.local/bin && ln -s "$(conda run -n nvim which nvim)" ~/.local/bin/nvim
+conda create -n tools --override-channels -c conda-forge stow git nvim tmux
+mkdir -p ~/.local/bin
+for t in stow git nvim tmux; do ln -sf "$(conda info --base)/envs/tools/bin/$t" ~/.local/bin/$t; done
 ```
-Or with the official build (needs a reasonably recent glibc; if it fails with `GLIBC_2.xx not found`, use conda):
+`rc.sh` puts `~/.local/bin` first in PATH, so these work in every shell without `conda activate`.
+A conda tmux 3.8 also means you don't need the tmux older than 3.1 workaround.
+If a tmux server from the system tmux is still running, stop it (`tmux kill-server`) before you start the new one: client and server should be the same version.
+
+Neovim only, without conda (needs a reasonably recent glibc; if it fails with `GLIBC_2.xx not found`, use conda):
 ```bash
 curl -fL https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.tar.gz | tar xz -C ~
 mkdir -p ~/.local/bin && ln -s ~/nvim-linux-x86_64/bin/nvim ~/.local/bin/nvim
 ```
 
-## Shared-server etiquette built in
-- No secrets in this repo. Set your git identity per server: `git config --global user.name "…"` and `git config --global user.email "…"`.
+## Shared-server notes
+- No secrets in this repo, and none should be added: it's public.
 - Prefer SSH agent forwarding (`ssh -A`) or a passphrase-protected key over leaving unprotected private keys on a shared machine.
 
 ## Tests
 
 ```bash
-bash tests/run.sh       # syntax, shellcheck, tmux/git parsing, install→reinstall→uninstall round trip, Neovim plugins
+bash tests/run.sh       # syntax, shellcheck, configs parse, stow vs fallback links identical,
+                        # conflicts, tmux version detection, install/uninstall round trip, Neovim plugins
 bash tests/docker.sh    # the same on ubuntu 18.04 / 20.04 / 24.04 and rocky 8 (needs Docker)
 ```
-CI runs both on every push and pull request.
+The suite works on a copy of the repo and checks that your working tree is unchanged afterwards. CI runs both on every push and pull request.
 
 ## License
 MIT

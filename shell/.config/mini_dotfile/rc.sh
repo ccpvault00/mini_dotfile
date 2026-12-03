@@ -1,5 +1,6 @@
 # mini_dotfile: shell add-on (bash and zsh).
-# Sourced from ~/.bashrc / ~/.zshrc by install.sh; the server's own rc file stays in charge.
+# Lives at ~/.config/mini_dotfile/rc.sh (stow package `shell`); one line in ~/.bashrc / ~/.zshrc sources it,
+# so the server's own rc file stays in charge.
 # shellcheck shell=bash
 
 # Interactive shells only: scp/rsync/sftp start non-interactive shells that must stay silent.

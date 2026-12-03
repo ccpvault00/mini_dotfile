@@ -1,4 +1,5 @@
-# mini_dotfile: git add-on, loaded via `[include] path = ...` in ~/.gitconfig by install.sh.
+# mini_dotfile: git add-on at ~/.config/git/config (stow package `git`).
+# git reads this file AND ~/.gitconfig; ~/.gitconfig is read last, so your own settings win.
 # Identity (user.name / user.email) is NOT set here: set it per server with
 #   git config --global user.name "..." && git config --global user.email "..."
 
