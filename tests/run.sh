@@ -42,6 +42,21 @@ else
   skip "shellcheck" "not installed"
 fi
 
+# --- 1b. public repo: no personal data (IPs, emails, home paths, tailnet names) in tracked content ---
+privacy_hits() {
+  (cd "$REPO" && shopt -s globstar dotglob nullglob && for f in **; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    case "$f" in tests/run.sh | LICENSE) continue ;; esac # this file holds the patterns; LICENSE the copyright line
+    grep -n -I -E \
+      -e '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' \
+      -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' \
+      -e '/home/[a-z_][a-z0-9_.-]*' -e '/Users/[A-Za-z]' -e '\.ts\.net\b' "$f" 2>/dev/null |
+      grep -v -E 'you@example\.(org|com)|t@example\.com|users\.noreply\.github\.com' |
+      sed "s|^|$f:|"
+  done)
+}
+expect "no IPs, emails, home paths or tailnet names in the repo" "" "$(privacy_hits)"
+
 # --- 2. git config parses, holds no identity and no plain-text credential store ---
 check "git parses $GITCFG" git config -f "$REPO/$GITCFG" --list
 check "git config sets no user identity" bash -c "! git config -f '$REPO/$GITCFG' --get-regexp '^user\.'"
