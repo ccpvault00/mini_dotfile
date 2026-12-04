@@ -45,7 +45,7 @@ fi
 # --- 1b. public repo: no personal data (IPs, emails, home paths, tailnet names) in tracked content ---
 privacy_hits() {
   (cd "$REPO" && shopt -s globstar dotglob nullglob && for f in **; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    if [ ! -f "$f" ] || [ -L "$f" ]; then continue; fi
     case "$f" in tests/run.sh | LICENSE) continue ;; esac # this file holds the patterns; LICENSE the copyright line
     grep -n -I -E \
       -e '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' \
@@ -234,7 +234,7 @@ io.stdout:write(ok and "PLUGINS_OK\n" or ("PLUGINS_BAD "..table.concat(err,"; ")
 fi
 
 # The working tree must be exactly as before the run.
-expect "working tree untouched by the tests" "" "$(cd "$SRC" && diff -r --exclude=.git "$SRC" "$REPO" 2>&1 | grep -v '^Only in '"$REPO" || true)"
+expect "working tree untouched by the tests" "" "$(diff -r --exclude=.git "$SRC" "$REPO" 2>&1 | grep -v '^Only in '"$REPO" || true)"
 
 echo
 echo "$PASS passed, $FAIL failed"
