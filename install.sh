@@ -31,7 +31,9 @@ for arg in "$@"; do
     -h | --help) usage; exit 0 ;;
     -*) echo "unknown option: $arg" >&2; usage >&2; exit 2 ;;
     *)
-      [ -d "$REPO/$arg" ] && [[ " ${ALL_PACKAGES[*]} " == *" $arg "* ]] || { echo "unknown package: $arg (choose from: ${ALL_PACKAGES[*]})" >&2; exit 2; }
+      if ! { [ -d "$REPO/$arg" ] && [[ " ${ALL_PACKAGES[*]} " == *" $arg "* ]]; }; then
+        echo "unknown package: $arg (choose from: ${ALL_PACKAGES[*]})" >&2; exit 2
+      fi
       PACKAGES+=("$arg")
       ;;
   esac
