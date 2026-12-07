@@ -72,9 +72,11 @@ tv() {
 # cv: CSV; Python's csv module keeps quoted fields ("a, b") in one cell. UTF-8 whatever the server's locale.
 cv() {
   command -v python3 >/dev/null 2>&1 || { echo "cv: needs python3" >&2; return 1; }
-  PYTHONIOENCODING=utf-8 python3 -c '
+  # -I: never import from the current directory, where another user could have left a csv.py.
+  python3 -I -c '
 import csv, signal, sys
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # quitting less early is not an error
+sys.stdout = open(1, "w", encoding="utf-8", closefd=False)
 for name in sys.argv[1:] or [0]:  # 0 = stdin
     with open(name, encoding="utf-8-sig", errors="replace", newline="") as f:
         for row in csv.reader(f):
