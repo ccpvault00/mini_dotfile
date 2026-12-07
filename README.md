@@ -29,7 +29,7 @@ tmux kill-server   # if an old system tmux server is running
 
 ## Memo 
 
-- **shell**: `ll la l .. ...`, `g gs gl gd`, `ta [name]` (attach/create tmux), `tl`, `myps`, `gpus`, `du1`, `df`; vim → nvim; Ctrl+S no longer freezes
+- **shell**: `ll la l .. ...`, `g gs gl gd`, `ta [name]` (attach/create tmux), `tl`, `tv x.tsv` / `cv x.csv` (aligned table, also from a pipe), `myps`, `gpus`, `du1`, `df`; vim → nvim; Ctrl+S no longer freezes
 - **git**: `st co cb br cm cam amend ri undo unstage last lg nx sizes`; credentials cached 1 h in memory (never `credential.helper store`)
 - **tmux**: prefix Ctrl+A, mouse, vi copy (`v`/`y`, OSC 52 to laptop clipboard), `prefix r` reload, Ctrl+H/J/K/L across panes and nvim splits, `prefix Ctrl+L` clear
 - **nvim** (≥ 0.10, no LSP): leader Space; `sf` files, `sg` grep, `sw` word, `<leader><leader>` buffers, `w` save; `]c [c` hunks, `hp` preview, `hb` blame; `:Git`

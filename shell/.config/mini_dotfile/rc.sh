@@ -62,6 +62,26 @@ alias gd='git diff'
 ta() { tmux new-session -A -s "${1:-main}"; }
 alias tl='tmux ls'
 
+# --- Table viewers: aligned columns, scroll sideways with the arrow keys, q quits; read stdin without a file ---
+# Empty cells become "-": column(1) merges consecutive delimiters, which would shift later values left.
+# tv: TSV; lines starting with "#" are skipped.
+tv() {
+  awk 'BEGIN { FS = OFS = "\t" } !/^#/ { for (i = 1; i <= NF; i++) if ($i == "") $i = "-"; print }' "$@" |
+    column -t -s $'\t' | less -S
+}
+# cv: CSV; Python's csv module keeps quoted fields ("a, b") in one cell. UTF-8 whatever the server's locale.
+cv() {
+  command -v python3 >/dev/null 2>&1 || { echo "cv: needs python3" >&2; return 1; }
+  PYTHONIOENCODING=utf-8 python3 -c '
+import csv, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # quitting less early is not an error
+for name in sys.argv[1:] or [0]:  # 0 = stdin
+    with open(name, encoding="utf-8-sig", errors="replace", newline="") as f:
+        for row in csv.reader(f):
+            print("\t".join(" ".join(c.splitlines()).replace("\t", " ") or "-" for c in row))
+' "$@" | column -t -s $'\t' | less -S
+}
+
 # --- Shared-server helpers ---
 # Your own processes, sorted by memory.
 alias myps='ps -u "$USER" -o pid,etime,%cpu,%mem,rss,cmd --sort=-rss | head -20'

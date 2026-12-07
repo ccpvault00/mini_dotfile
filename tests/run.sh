@@ -75,6 +75,27 @@ else
   skip "tmux config" "no tmux"
 fi
 
+# --- 3b. table viewers (less acts like cat when stdout is not a terminal) ---
+view() { # view SHELL CMD: run CMD in an interactive SHELL with rc.sh loaded; cells joined with "|"
+  local norc=--norc
+  [ "$1" = zsh ] && norc=-f
+  (cd "$T" && env -i HOME="$T" PATH="$PATH" TERM=dumb LC_ALL=C.UTF-8 "$1" "$norc" -ic ". '$REPO/$RC'; $2" 2>/dev/null </dev/null |
+    sed -E 's/ +$//; s/ {2,}/|/g')
+}
+if have column && have less && have python3; then
+  printf '# comment\ngene\tn\tnote\nTP53\t\tx y\n' >"$T/t.tsv"
+  printf '\xef\xbb\xbf"gene, id",n,note\r\nTP53,,"caf\xc3\xa9, b"\r\n' >"$T/t.csv"
+  for sh in bash zsh; do
+    have "$sh" || { skip "$sh: tv / cv" "no $sh"; continue; }
+    expect "$sh: tv aligns, skips # lines, keeps empty cells" $'gene|n|note\nTP53|-|x y' "$(view "$sh" 'tv t.tsv')"
+    expect "$sh: tv reads a pipe" $'gene|n|note\nTP53|-|x y' "$(view "$sh" 'cat t.tsv | tv')"
+    expect "$sh: cv keeps quoted commas, drops the BOM" $'gene, id|n|note\nTP53|-|café, b' "$(view "$sh" 'cv t.csv')"
+    expect "$sh: cv reads a pipe" $'gene, id|n|note\nTP53|-|café, b' "$(view "$sh" 'cat t.csv | cv')"
+  done
+else
+  skip "tv / cv" "needs column, less and python3"
+fi
+
 # --- helpers for throwaway homes ---
 H=""
 new_home() { # new_home NAME: fresh HOME with some pre-existing user config

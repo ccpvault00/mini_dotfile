@@ -6,9 +6,9 @@ set -euo pipefail
 
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq >/dev/null
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tmux git zsh procps stow >/dev/null 2>&1
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tmux git zsh procps stow bsdmainutils less python3 >/dev/null 2>&1
 elif command -v dnf >/dev/null 2>&1; then
-  dnf install -y -q tmux git zsh procps-ng diffutils >/dev/null
+  dnf install -y -q tmux git zsh procps-ng diffutils util-linux less python3 >/dev/null
 else
   echo "in_container.sh: no apt-get or dnf" >&2
   exit 1
