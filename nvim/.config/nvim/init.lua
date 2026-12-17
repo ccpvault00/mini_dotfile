@@ -282,12 +282,13 @@ require('lazy').setup({
       -- in someone else's folder that is their program. Kernels come from the active env or registered kernelspecs.
       local jn = require 'jupynvim'
       jn.setup { auto_venv = false }
-      -- jupynvim also starts a kernel as soon as a notebook opens, inside the notebook's folder, and its helper still takes
-      -- kernels from a .venv / venv / env there or up to 10 folders above. So a kernel starts by itself only where none of
-      -- those exists and every one of these folders belongs to this user (or root) and is closed to other users.
-      -- Group write counts as closed only for the user's own private group. Anywhere else a kernel starts only after a yes.
+      -- jupynvim also starts a kernel as soon as a notebook opens, inside the notebook's folder: Python then imports from
+      -- that folder, and the helper takes kernels from a .venv / venv / env there or up to 10 folders above. Opening a file
+      -- should run nothing, so that automatic start is dropped; a kernel starts on <leader>ns, the kernel picker or restart.
+      -- Even then it asks first where an env folder exists or where other users can change the folder tree (group write
+      -- passes only for the user's own private group; an ACL is not seen by this check).
       local pw, told, trusted = vim.uv.os_get_passwd(), {}, {}
-      local function doubt(dir) -- why a kernel must not start by itself in dir; nil when it may
+      local function doubt(dir)
         for _ = 1, 11 do
           local st = vim.uv.fs_stat(dir)
           local group_ok = st and (bit.band(st.mode, 16) == 0 or (st.gid == pw.gid and pw.gid == pw.uid))
@@ -300,20 +301,21 @@ require('lazy').setup({
           dir = up
         end
       end
-      local function guard(fn, automatic)
-        return function(buf, ...)
+      local function guard(fn, is_start)
+        return function(buf, name, ...)
           local b = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+          -- The start on open comes from a timer; a start the user asked for carries a kernel name or comes from a keymap.
+          local asked = not is_start or name ~= nil or debug.traceback():find('jupynvim/notebook/keymaps', 1, true) ~= nil
+          if not asked then
+            if not told[b] then vim.notify('No kernel yet: opening a notebook starts nothing. <leader>ns starts one.', vim.log.levels.INFO) end
+            told[b] = true
+            return
+          end
           local path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ':p')
           local why = not trusted[b] and not path:match '^jupynvim://' and (doubt(vim.fs.dirname(path)) or doubt(vim.fs.dirname(vim.uv.fs_realpath(path) or path)))
-          if not why then return fn(buf, ...) end
-          if automatic and not told[b] then -- the first start is the one jupynvim makes on open
-            told[b] = true
-            return vim.notify('No kernel started: ' .. why .. '. <leader>ns starts one if you trust that folder.', vim.log.levels.WARN, { timeout = 15000 })
-          end
-          if vim.fn.confirm('Start a kernel? ' .. why .. ', and programs found there may run.', '&Yes\n&No', 2) == 1 then
-            trusted[b] = true
-            return fn(buf, ...)
-          end
+          if why and vim.fn.confirm('Start a kernel? ' .. why .. ', and programs found there may run.', '&Yes\n&No', 2) ~= 1 then return end
+          trusted[b] = true
+          return fn(buf, name, ...)
         end
       end
       jn.start_kernel = guard(jn.start_kernel, true)
