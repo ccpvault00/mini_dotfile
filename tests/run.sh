@@ -263,8 +263,8 @@ io.stdout:write(ok and "PLUGINS_OK\n" or ("PLUGINS_BAD "..table.concat(err,"; ")
   printf '{"argv":["%s/.venv/bin/python","-f","{connection_file}"],"display_name":"Python 3","language":"python"}' "$O" > "$O/.venv/share/jupyter/kernels/python3/kernel.json"
   printf '%s' '{"cells":[{"cell_type":"code","execution_count":null,"metadata":{},"outputs":[],"source":["1"]}],"metadata":{"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"},"language_info":{"name":"python"}},"nbformat":4,"nbformat_minor":5}' > "$O/t.ipynb"
   chmod 777 "$O"
-  out="$(nv "$O/t.ipynb" '+lua vim.wait(3000) local n={} for _,h in ipairs(Snacks.notifier.get_history()) do n[#n+1]=h.msg end io.stdout:write("NB="..tostring(package.loaded["jupynvim"]~=nil).."\n"..table.concat(n,"\n").."\n")' +qa 2>&1)"
-  expect "nvim: a notebook in a folder open to others starts no kernel from it" "yes" "$([ ! -e "$O/MARK" ] && { printf '%s' "$out" | grep -q 'NB=false' || printf '%s' "$out" | grep -q 'No kernel started: other users can change'; } && echo yes)"
+  out="$(nv "$O/t.ipynb" '+lua vim.wait(1500) vim.fn.confirm=function() return 2 end pcall(function() require("jupynvim").restart_kernel(0) end) vim.wait(1500) local n={} for _,h in ipairs(Snacks.notifier.get_history()) do n[#n+1]=h.msg end io.stdout:write("NB="..tostring(package.loaded["jupynvim"]~=nil).."\n"..table.concat(n,"\n").."\n")' +qa 2>&1)"
+  expect "nvim: a notebook in a folder open to others starts no kernel from it, on open or on restart" "yes" "$([ ! -e "$O/MARK" ] && { printf '%s' "$out" | grep -q 'NB=false' || printf '%s' "$out" | grep -q 'No kernel started: other users can change'; } && echo yes)"
   if [ ! -e "$REPO/$NVIMDIR/lazy-lock.json" ] && [ ! -e "$SRC/$NVIMDIR/lazy-lock.json" ] && [ -f "$N/data/nvim/lazy-lock.json" ]; then ok "nvim: lockfile kept out of the repo"; else bad "nvim: lockfile kept out of the repo"; fi
   # Offline server: a git that always fails stands in for "no network".
   rm -rf "$N/data"
