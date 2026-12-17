@@ -287,7 +287,7 @@ require('lazy').setup({
       -- should run nothing, so that automatic start is dropped; a kernel starts on <leader>ns, the kernel picker or restart.
       -- Even then it asks first where an env folder exists or where other users can change the folder tree (group write
       -- passes only for the user's own private group; an ACL is not seen by this check).
-      local pw, told, trusted = vim.uv.os_get_passwd(), {}, {}
+      local pw, told = vim.uv.os_get_passwd(), {}
       local function doubt(dir)
         for _ = 1, 11 do
           local st = vim.uv.fs_stat(dir)
@@ -313,10 +313,8 @@ require('lazy').setup({
           end
           local path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ':p')
           local why = not path:match '^jupynvim://' and (doubt(vim.fs.dirname(path)) or doubt(vim.fs.dirname(vim.uv.fs_realpath(path) or path)))
-          if why and trusted[b] ~= why then -- a yes covers only the reason it was given for; the folder is looked at again each time
-            if vim.fn.confirm('Start a kernel? ' .. why .. ', and programs found there may run.', '&Yes\n&No', 2) ~= 1 then return end
-            trusted[b] = why
-          end
+          -- No yes is remembered: the folder is looked at again on every start, and every doubtful start asks.
+          if why and vim.fn.confirm('Start a kernel? ' .. why .. ', and programs found there may run.', '&Yes\n&No', 2) ~= 1 then return end
           return fn(buf, name, ...)
         end
       end
