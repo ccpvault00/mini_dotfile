@@ -237,12 +237,19 @@ else
   ln -s "$REPO/$NVIMDIR" "$N/config/nvim"
   nv() { env -i HOME="$N" XDG_CONFIG_HOME="$N/config" XDG_DATA_HOME="$N/data" XDG_STATE_HOME="$N/state" XDG_CACHE_HOME="$N/cache" PATH="$PATH" timeout 300 nvim --headless "$@"; }
   if out="$(nv '+Lazy! sync' +qa 2>&1)"; then ok "nvim: lazy.nvim installs all plugins"; else bad "nvim: lazy.nvim installs all plugins" "$out"; fi
-  probe='lua local ok,err=true,{} for _,m in ipairs{"telescope.builtin","gitsigns","which-key","mini.surround","guess-indent"} do local s,e=pcall(require,m) if not s then ok=false table.insert(err,m..": "..tostring(e)) end end
+  probe='lua local ok,err=true,{} for _,m in ipairs{"telescope.builtin","gitsigns","which-key","mini.surround","guess-indent","telescope._extensions.ui-select","diffview","csvview","render-markdown","todo-comments","snacks","blink.cmp"} do local s,e=pcall(require,m) if not s then ok=false table.insert(err,m..": "..tostring(e)) end end
 local cs=vim.g.colors_name or "none"
 if cs~="tokyonight-night" then ok=false table.insert(err,"colorscheme="..cs) end
 io.stdout:write(ok and "PLUGINS_OK\n" or ("PLUGINS_BAD "..table.concat(err,"; ").."\n"))'
   out="$(nv "+$probe" +qa 2>&1)"
-  if printf '%s' "$out" | grep -q PLUGINS_OK && ! printf '%s' "$out" | grep -qi 'error'; then ok "nvim: plugins load, no errors"; else bad "nvim: plugins load, no errors" "$out"; fi
+  if printf '%s' "$out" | grep -q PLUGINS_OK && ! printf '%s' "$out" | grep -qiE 'error|failed to'; then ok "nvim: plugins load, no errors"; else bad "nvim: plugins load, no errors" "$out"; fi
+  # R.nvim must stay off where its tools are missing (a PATH with nvim and git but no R), and `r` must say why.
+  mkdir -p "$T/no-r"
+  nvim_bin="$(nvim --headless --clean '+lua io.stdout:write(vim.v.progpath)' +qa 2>/dev/null)" # `nvim` may be a wrapper script
+  for tool in git sh env timeout uname; do ln -sf "$(command -v "$tool")" "$T/no-r/$tool"; done
+  out="$(nv_r() { env -i HOME="$N" XDG_CONFIG_HOME="$N/config" XDG_DATA_HOME="$N/data" XDG_STATE_HOME="$N/state" XDG_CACHE_HOME="$N/cache" PATH="$T/no-r" R_AUTO_START=true timeout 60 "$nvim_bin" --headless "$@"; }
+    nv_r '+lua vim.wait(300) local n={} for _,h in ipairs(Snacks.notifier.get_history()) do n[#n+1]=h.msg end io.stdout:write("R_LOADED="..tostring(package.loaded["r"]~=nil).."\n"..table.concat(n,"\n").."\n")' +qa 2>&1)"
+  expect "nvim: R.nvim stays off without R, and r says why" "yes" "$(printf '%s' "$out" | grep -q 'R_LOADED=false' && printf '%s' "$out" | grep -q 'No R console, missing: .*R, make' && echo yes)"
   if [ ! -e "$REPO/$NVIMDIR/lazy-lock.json" ] && [ ! -e "$SRC/$NVIMDIR/lazy-lock.json" ] && [ -f "$N/data/nvim/lazy-lock.json" ]; then ok "nvim: lockfile kept out of the repo"; else bad "nvim: lockfile kept out of the repo"; fi
   # Offline server: a git that always fails stands in for "no network".
   rm -rf "$N/data"

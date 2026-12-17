@@ -20,6 +20,8 @@ if command -v nvim >/dev/null 2>&1; then
   export EDITOR=nvim
   alias vim='nvim'
   alias vi='nvim'
+  # r script.R: the script with an R console beside it (nvim says so if R is missing, e.g. no conda env active).
+  alias r='R_AUTO_START=true nvim'
 else
   export EDITOR=vim
 fi

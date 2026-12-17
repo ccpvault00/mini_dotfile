@@ -1,5 +1,6 @@
 -- mini_dotfile: lean Neovim config for shared servers (Neovim >= 0.10).
--- No LSP / Mason / treesitter: they need node, compilers and network that shared servers often lack.
+-- No LSP servers / Mason / nvim-treesitter: they need node, compilers and network that shared servers often lack.
+-- R.nvim is the one plugin that compiles something; it loads only where R, make and gcc exist (conda's R brings its own).
 -- If plugins cannot be downloaded (no git or no internet) the options and keymaps below still apply.
 
 vim.g.mapleader = ' '
@@ -83,6 +84,25 @@ vim.api.nvim_create_autocmd('BufReadPost', {
   end,
 })
 
+-- [[ R ]]
+-- `r script.R` (alias in rc.sh) sets R_AUTO_START: open the script with an R console beside it.
+local r_missing = {}
+if vim.fn.has 'nvim-0.11.4' == 0 then table.insert(r_missing, 'Neovim >= 0.11.4') end
+for _, exe in ipairs { 'R', 'make' } do
+  if vim.fn.executable(exe) == 0 then table.insert(r_missing, exe) end
+end
+-- conda's R brings a compiler, but only under a long name (x86_64-conda-linux-gnu-cc) next to R.
+local cc = vim.fn.exepath 'gcc'
+if cc == '' then cc = vim.fn.glob(vim.fs.dirname(vim.fn.exepath 'R') .. '/*-conda-linux-gnu-cc', false, true)[1] or '' end
+if cc == '' then table.insert(r_missing, 'gcc') end
+local has_r = #r_missing == 0
+if has_r and not vim.env.CC then vim.env.CC = cc end -- read by the builds of R.nvim's helper and the R parser below
+if vim.env.R_AUTO_START == 'true' and not has_r then
+  vim.schedule(function()
+    vim.notify('No R console, missing: ' .. table.concat(r_missing, ', ') .. ' (activate the conda env that has R first?)', vim.log.levels.WARN, { timeout = 15000 })
+  end)
+end
+
 -- [[ Plugins (lazy.nvim) ]]
 local lazypath = vim.fn.stdpath 'data' .. '/lazy/lazy.nvim'
 if not (vim.uv or vim.loop).fs_stat(lazypath) then
@@ -101,6 +121,7 @@ require('lazy').setup({
   { 'NMAC427/guess-indent.nvim', opts = {} },
   {
     'lewis6991/gitsigns.nvim',
+    version = vim.fn.has 'nvim-0.12' == 0 and '*' or nil, -- its main branch needs Neovim 0.12; releases run on older
     opts = {
       on_attach = function(buf)
         local gs = require 'gitsigns'
@@ -114,14 +135,20 @@ require('lazy').setup({
   { 'folke/which-key.nvim', event = 'VimEnter', opts = { delay = 300 } },
   {
     'nvim-telescope/telescope.nvim',
-    dependencies = { 'nvim-lua/plenary.nvim' },
+    branch = vim.fn.has 'nvim-0.11' == 0 and '0.1.x' or nil, -- newer releases refuse to start on Neovim 0.10
+    dependencies = { 'nvim-lua/plenary.nvim', 'nvim-telescope/telescope-ui-select.nvim' },
     config = function()
+      require('telescope').setup { extensions = { ['ui-select'] = { require('telescope.themes').get_dropdown() } } }
+      require('telescope').load_extension 'ui-select'
       local tb = require 'telescope.builtin'
       map('n', '<leader>sf', tb.find_files, { desc = '[S]earch [F]iles' })
       map('n', '<leader>sg', tb.live_grep, { desc = '[S]earch by [G]rep (needs ripgrep)' })
       map('n', '<leader>sw', tb.grep_string, { desc = '[S]earch current [W]ord' })
       map('n', '<leader>sh', tb.help_tags, { desc = '[S]earch [H]elp' })
       map('n', '<leader>sr', tb.resume, { desc = '[S]earch [R]esume' })
+      map('n', '<leader>sk', tb.keymaps, { desc = '[S]earch [K]eymaps' })
+      map('n', '<leader>sc', tb.commands, { desc = '[S]earch [C]ommands' })
+      map('n', '<leader>s.', tb.oldfiles, { desc = '[S]earch recent files' })
       map('n', '<leader><leader>', tb.buffers, { desc = 'Find open buffers' })
       map('n', '<leader>/', tb.current_buffer_fuzzy_find, { desc = 'Fuzzy search in buffer' })
     end,
@@ -132,6 +159,103 @@ require('lazy').setup({
       require('mini.ai').setup()
       require('mini.surround').setup()
       require('mini.statusline').setup { use_icons = false }
+    end,
+  },
+  { 'dlyongemallo/diffview-plus.nvim', version = '*', cmd = { 'DiffviewOpen', 'DiffviewFileHistory' } },
+  { -- :CsvViewToggle: CSV/TSV as an aligned table, header row and first column stay visible
+    'hat0uma/csvview.nvim',
+    cmd = { 'CsvViewEnable', 'CsvViewDisable', 'CsvViewToggle' },
+    opts = {
+      view = { sticky_header = { enabled = true, separator = '─' }, sticky_columns = { enabled = true, count = 1 } },
+      parser = { comments = { '#', '//' } },
+      keymaps = {
+        textobject_field_inner = { 'if', mode = { 'o', 'x' } },
+        textobject_field_outer = { 'af', mode = { 'o', 'x' } },
+        jump_next_field_end = { '<Tab>', mode = { 'n', 'v' } },
+        jump_prev_field_end = { '<S-Tab>', mode = { 'n', 'v' } },
+        jump_next_row = { '<Enter>', mode = { 'n', 'v' } },
+        jump_prev_row = { '<S-Enter>', mode = { 'n', 'v' } },
+      },
+    },
+  },
+  { 'MeanderingProgrammer/render-markdown.nvim', ft = 'markdown', opts = {} }, -- uses Neovim's bundled markdown parser
+  { 'folke/todo-comments.nvim', event = 'VimEnter', dependencies = { 'nvim-lua/plenary.nvim' }, opts = { signs = false } },
+  { -- Only the snacks that need no external tool; bigfile switches off slow features in large files.
+    -- Not `input`: its box cuts off long questions, such as R.nvim's first-run "Create it now? [y/n]".
+    'folke/snacks.nvim',
+    priority = 1000,
+    lazy = false,
+    opts = {
+      bigfile = { enabled = true },
+      quickfile = { enabled = true },
+      indent = { enabled = true },
+      notifier = { enabled = true },
+    },
+  },
+  { -- Completion from paths, snippets and open buffers (and R objects through R.nvim); <C-y> accepts
+    'saghen/blink.cmp',
+    version = '1.*',
+    event = 'VimEnter',
+    opts = {
+      sources = { default = { 'lsp', 'path', 'snippets', 'buffer' } },
+      fuzzy = { implementation = 'lua' }, -- the default downloads a prebuilt binary
+      signature = { enabled = true },
+    },
+  },
+  { -- R syntax tree for R.nvim: compile the generated C directly, so neither node nor the tree-sitter CLI is needed
+    'r-lib/tree-sitter-r',
+    version = '*',
+    cond = has_r,
+    lazy = false,
+    build = 'mkdir -p parser queries/r && cp queries/highlights.scm queries/r/'
+      .. ' && ${CC:-gcc} -O2 -fPIC -shared -Isrc src/parser.c src/scanner.c -o parser/r.so',
+  },
+  { -- R console, object browser, send code with <Enter>. First start builds its R package `nvimcom`.
+    'R-nvim/R.nvim',
+    cond = has_r,
+    lazy = false,
+    dependencies = { 'r-lib/tree-sitter-r' },
+    config = function()
+      -- :q in the last file window also closes the R console and object browser; without this they keep Neovim open.
+      vim.api.nvim_create_autocmd('QuitPre', {
+        group = aug,
+        callback = function()
+          local function is_file(buf) return vim.bo[buf].buftype == '' or vim.bo[buf].buftype == 'acwrite' end
+          local cur = vim.api.nvim_get_current_win()
+          local buf = vim.api.nvim_win_get_buf(cur)
+          if not is_file(buf) or vim.bo[buf].modified then return end
+          for _, win in ipairs(vim.api.nvim_list_wins()) do
+            if win ~= cur and vim.api.nvim_win_get_config(win).relative == '' and is_file(vim.api.nvim_win_get_buf(win)) then return end
+          end
+          for _, b in ipairs(vim.api.nvim_list_bufs()) do
+            if vim.bo[b].buftype == 'terminal' or vim.bo[b].syntax == 'rbrowser' then vim.api.nvim_buf_delete(b, { force = true }) end
+          end
+        end,
+      })
+      local auto = vim.env.R_AUTO_START == 'true'
+      require('r').setup {
+        hook = {
+          on_filetype = function()
+            map('n', '<Enter>', '<Plug>RDSendLine', { buffer = true, desc = 'R: send line' })
+            map('v', '<Enter>', '<Plug>RSendSelection', { buffer = true, desc = 'R: send selection' })
+          end,
+        },
+        R_args = { '--quiet', '--no-save' },
+        rconsole_width = 80,
+        min_editor_width = 60,
+        objbr_place = 'console,below',
+        objbr_h = 15,
+        objbr_w = 40,
+        objbr_mappings = {
+          c = 'class',
+          s = 'str({object})',
+          ['<localleader>gg'] = 'head({object}, n = 15)',
+          v = function() require('r.browser').toggle_view() end,
+        },
+        disable_cmds = { 'RClearConsole', 'RCustomStart', 'RSPlot', 'RSaveClose' },
+        auto_start = auto and 'on startup' or 'no',
+        objbr_auto_start = auto,
+      }
     end,
   },
 }, {
