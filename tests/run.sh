@@ -254,6 +254,17 @@ io.stdout:write(ok and "PLUGINS_OK\n" or ("PLUGINS_BAD "..table.concat(err,"; ")
   printf '%s' '{"cells":[{"cell_type":"code","execution_count":null,"metadata":{},"outputs":[],"source":["answer = 6 * 7"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}' > "$T/t.ipynb"
   out="$(nv "$T/t.ipynb" '+lua vim.wait(1500) io.stdout:write("NB="..tostring(package.loaded["jupynvim"]~=nil).." NEW="..vim.fn.has("nvim-0.11").." SAFE="..tostring(package.loaded["jupynvim"]==nil or (require("jupynvim").config.auto_venv==false and vim.fn.getfperm(vim.env.TMPDIR)=="rwx------")).." TEXT="..table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false)," ").."\n")' +qa 2>&1)"
   expect "nvim: x.ipynb opens as cells on Neovim >= 0.11 (private temp dir, no .venv lookup), as JSON before" "yes" "$(printf '%s' "$out" | grep -qE 'NB=true NEW=1 SAFE=true TEXT=.*answer = 6 \* 7|NB=false NEW=0 SAFE=true TEXT=\{"cells"' && ! printf '%s' "$out" | grep -qiE 'error|failed to|"cells".*NEW=1|NEW=1.*"cells"' && echo yes)"
+  # Opening a notebook in a folder that other users can write to must not start anything found there:
+  # a planted .venv (python and a kernelspec named like the notebook's kernel) would leave a marker file.
+  O="$T/open"
+  mkdir -p "$O/.venv/bin" "$O/.venv/share/jupyter/kernels/python3"
+  printf '#!/bin/sh\ntouch "%s/MARK"\n' "$O" > "$O/.venv/bin/python"
+  chmod +x "$O/.venv/bin/python"
+  printf '{"argv":["%s/.venv/bin/python","-f","{connection_file}"],"display_name":"Python 3","language":"python"}' "$O" > "$O/.venv/share/jupyter/kernels/python3/kernel.json"
+  printf '%s' '{"cells":[{"cell_type":"code","execution_count":null,"metadata":{},"outputs":[],"source":["1"]}],"metadata":{"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"},"language_info":{"name":"python"}},"nbformat":4,"nbformat_minor":5}' > "$O/t.ipynb"
+  chmod 777 "$O"
+  out="$(nv "$O/t.ipynb" '+lua vim.wait(3000) local n={} for _,h in ipairs(Snacks.notifier.get_history()) do n[#n+1]=h.msg end io.stdout:write("NB="..tostring(package.loaded["jupynvim"]~=nil).."\n"..table.concat(n,"\n").."\n")' +qa 2>&1)"
+  expect "nvim: a notebook in a folder open to others starts no kernel from it" "yes" "$([ ! -e "$O/MARK" ] && { printf '%s' "$out" | grep -q 'NB=false' || printf '%s' "$out" | grep -q 'No kernel started: other users can change'; } && echo yes)"
   if [ ! -e "$REPO/$NVIMDIR/lazy-lock.json" ] && [ ! -e "$SRC/$NVIMDIR/lazy-lock.json" ] && [ -f "$N/data/nvim/lazy-lock.json" ]; then ok "nvim: lockfile kept out of the repo"; else bad "nvim: lockfile kept out of the repo"; fi
   # Offline server: a git that always fails stands in for "no network".
   rm -rf "$N/data"

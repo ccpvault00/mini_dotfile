@@ -280,7 +280,39 @@ require('lazy').setup({
       vim.env.TMPDIR = tmp
       -- auto_venv would run `.venv/bin/python` found beside the notebook (or up to 10 folders above) just by opening it;
       -- in someone else's folder that is their program. Kernels come from the active env or registered kernelspecs.
-      require('jupynvim').setup { auto_venv = false }
+      local jn = require 'jupynvim'
+      jn.setup { auto_venv = false }
+      -- jupynvim also starts a kernel as soon as a notebook opens, inside the notebook's folder, and its helper still takes
+      -- kernels from a .venv there or above. So a kernel starts by itself only where that folder and up to 10 folders above
+      -- belong to this user (or root) and are closed to other users; anywhere else it starts only after a yes.
+      local me, told, trusted = vim.uv.getuid(), {}, {}
+      local function own_tree(dir)
+        for _ = 1, 11 do
+          local st = vim.uv.fs_stat(dir)
+          if not st or (st.uid ~= me and st.uid ~= 0) or bit.band(st.mode, 2) ~= 0 then return false end
+          local up = vim.fs.dirname(dir)
+          if up == dir then break end
+          dir = up
+        end
+        return true
+      end
+      local start = jn.start_kernel
+      jn.start_kernel = function(buf, name)
+        local b = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+        local path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ':p')
+        local dir = vim.fs.dirname(path)
+        local real = vim.fs.dirname(vim.uv.fs_realpath(path) or path)
+        if trusted[b] or path:match '^jupynvim://' or (own_tree(dir) and own_tree(real)) then return start(buf, name) end
+        if not told[b] then -- the first call is the automatic one
+          told[b] = true
+          local msg = 'No kernel started: other users can change ' .. dir .. ' or a folder above it. <leader>ns starts one if you trust it.'
+          return vim.notify(msg, vim.log.levels.WARN, { timeout = 15000 })
+        end
+        if vim.fn.confirm('Start a kernel in ' .. dir .. '? Programs found in or above that folder may run.', '&Yes\n&No', 2) == 1 then
+          trusted[b] = true
+          return start(buf, name)
+        end
+      end
     end,
   },
 }, {
