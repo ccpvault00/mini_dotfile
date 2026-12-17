@@ -252,8 +252,8 @@ io.stdout:write(ok and "PLUGINS_OK\n" or ("PLUGINS_BAD "..table.concat(err,"; ")
   expect "nvim: R.nvim stays off without R, and r says why" "yes" "$(printf '%s' "$out" | grep -q 'R_LOADED=false' && printf '%s' "$out" | grep -q 'No R console, missing: .*R, make' && echo yes)"
   # A notebook opens as cells where jupynvim loads (Neovim >= 0.11); older Neovim shows the plain JSON. Neither may print an error.
   printf '%s' '{"cells":[{"cell_type":"code","execution_count":null,"metadata":{},"outputs":[],"source":["answer = 6 * 7"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}' > "$T/t.ipynb"
-  out="$(nv "$T/t.ipynb" '+lua vim.wait(1500) io.stdout:write("NB="..tostring(package.loaded["jupynvim"]~=nil).." NEW="..vim.fn.has("nvim-0.11").." TEXT="..table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false)," ").."\n")' +qa 2>&1)"
-  expect "nvim: x.ipynb opens as cells on Neovim >= 0.11, as JSON before" "yes" "$(printf '%s' "$out" | grep -qE 'NB=true NEW=1 TEXT=.*answer = 6 \* 7|NB=false NEW=0 TEXT=\{"cells"' && ! printf '%s' "$out" | grep -qiE 'error|failed to|"cells".*NEW=1|NEW=1.*"cells"' && echo yes)"
+  out="$(nv "$T/t.ipynb" '+lua vim.wait(1500) io.stdout:write("NB="..tostring(package.loaded["jupynvim"]~=nil).." NEW="..vim.fn.has("nvim-0.11").." SAFE="..tostring(package.loaded["jupynvim"]==nil or (require("jupynvim").config.auto_venv==false and vim.fn.getfperm(vim.env.TMPDIR)=="rwx------")).." TEXT="..table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false)," ").."\n")' +qa 2>&1)"
+  expect "nvim: x.ipynb opens as cells on Neovim >= 0.11 (private temp dir, no .venv lookup), as JSON before" "yes" "$(printf '%s' "$out" | grep -qE 'NB=true NEW=1 SAFE=true TEXT=.*answer = 6 \* 7|NB=false NEW=0 SAFE=true TEXT=\{"cells"' && ! printf '%s' "$out" | grep -qiE 'error|failed to|"cells".*NEW=1|NEW=1.*"cells"' && echo yes)"
   if [ ! -e "$REPO/$NVIMDIR/lazy-lock.json" ] && [ ! -e "$SRC/$NVIMDIR/lazy-lock.json" ] && [ -f "$N/data/nvim/lazy-lock.json" ]; then ok "nvim: lockfile kept out of the repo"; else bad "nvim: lockfile kept out of the repo"; fi
   # Offline server: a git that always fails stands in for "no network".
   rm -rf "$N/data"

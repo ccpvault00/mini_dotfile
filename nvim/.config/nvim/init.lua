@@ -105,7 +105,8 @@ if vim.env.R_AUTO_START == 'true' and not has_r then
 end
 
 -- [[ Notebooks ]]
--- jupynvim downloads one helper program (a static build, so an old glibc is fine) and checks it against the release's SHA256SUMS.
+-- jupynvim downloads one helper program (a static build, so an old glibc is fine). Its installer compares it with the
+-- SHA256SUMS file of the same release; that catches a broken download, not a release that was replaced as a whole.
 local has_nb = vim.fn.has 'nvim-0.11' == 1 and vim.fn.executable 'curl' == 1
 
 -- [[ Plugins (lazy.nvim) ]]
@@ -270,7 +271,17 @@ require('lazy').setup({
     event = { 'BufReadCmd *.ipynb', 'BufNewFile *.ipynb' },
     cmd = 'JupynvimOpen',
     build = function(plugin) loadfile(plugin.dir .. '/lua/jupynvim/install.lua')().run(plugin) end,
-    opts = {},
+    config = function()
+      -- The helper writes each kernel's connection file (ports and signing key) under $TMPDIR with default permissions.
+      -- /tmp on a shared server is open to every user, so point it at a directory only this user can enter.
+      local tmp = vim.fn.stdpath 'state' .. '/jupynvim-tmp'
+      vim.fn.mkdir(tmp, 'p')
+      vim.uv.fs_chmod(tmp, 448) -- 0700
+      vim.env.TMPDIR = tmp
+      -- auto_venv would run `.venv/bin/python` found beside the notebook (or up to 10 folders above) just by opening it;
+      -- in someone else's folder that is their program. Kernels come from the active env or registered kernelspecs.
+      require('jupynvim').setup { auto_venv = false }
+    end,
   },
 }, {
   -- Lockfile outside the repo: plugin updates on a server must not leave your clone dirty.
