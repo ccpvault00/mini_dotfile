@@ -312,9 +312,11 @@ require('lazy').setup({
             return
           end
           local path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ':p')
-          local why = not trusted[b] and not path:match '^jupynvim://' and (doubt(vim.fs.dirname(path)) or doubt(vim.fs.dirname(vim.uv.fs_realpath(path) or path)))
-          if why and vim.fn.confirm('Start a kernel? ' .. why .. ', and programs found there may run.', '&Yes\n&No', 2) ~= 1 then return end
-          trusted[b] = true
+          local why = not path:match '^jupynvim://' and (doubt(vim.fs.dirname(path)) or doubt(vim.fs.dirname(vim.uv.fs_realpath(path) or path)))
+          if why and trusted[b] ~= why then -- a yes covers only the reason it was given for; the folder is looked at again each time
+            if vim.fn.confirm('Start a kernel? ' .. why .. ', and programs found there may run.', '&Yes\n&No', 2) ~= 1 then return end
+            trusted[b] = why
+          end
           return fn(buf, name, ...)
         end
       end
