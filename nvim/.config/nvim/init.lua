@@ -1,6 +1,7 @@
 -- mini_dotfile: lean Neovim config for shared servers (Neovim >= 0.10).
 -- No LSP servers / Mason / nvim-treesitter: they need node, compilers and network that shared servers often lack.
 -- R.nvim is the one plugin that compiles something; it loads only where R, make and gcc exist (conda's R brings its own).
+-- jupynvim (notebooks) is the one plugin that downloads a program; it loads only on Neovim >= 0.11 with curl.
 -- If plugins cannot be downloaded (no git or no internet) the options and keymaps below still apply.
 
 vim.g.mapleader = ' '
@@ -102,6 +103,10 @@ if vim.env.R_AUTO_START == 'true' and not has_r then
     vim.notify('No R console, missing: ' .. table.concat(r_missing, ', ') .. ' (activate the conda env that has R first?)', vim.log.levels.WARN, { timeout = 15000 })
   end)
 end
+
+-- [[ Notebooks ]]
+-- jupynvim downloads one helper program (a static build, so an old glibc is fine) and checks it against the release's SHA256SUMS.
+local has_nb = vim.fn.has 'nvim-0.11' == 1 and vim.fn.executable 'curl' == 1
 
 -- [[ Plugins (lazy.nvim) ]]
 local lazypath = vim.fn.stdpath 'data' .. '/lazy/lazy.nvim'
@@ -257,6 +262,15 @@ require('lazy').setup({
         objbr_auto_start = auto,
       }
     end,
+  },
+  { -- x.ipynb opens as a notebook: cells, kernels, outputs. Running a cell needs a kernel (ipykernel, IRkernel) in the active env.
+    'sheng-tse/jupynvim',
+    version = '*',
+    cond = has_nb,
+    event = { 'BufReadCmd *.ipynb', 'BufNewFile *.ipynb' },
+    cmd = 'JupynvimOpen',
+    build = function(plugin) loadfile(plugin.dir .. '/lua/jupynvim/install.lua')().run(plugin) end,
+    opts = {},
   },
 }, {
   -- Lockfile outside the repo: plugin updates on a server must not leave your clone dirty.
