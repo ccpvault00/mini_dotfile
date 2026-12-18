@@ -100,6 +100,44 @@ else
   skip "tv / cv" "needs column, less and python3"
 fi
 
+# --- 3c. plots: images of a folder behind a random token, loopback only ---
+if have python3; then
+  mkdir -p "$T/pl/sub" && printf 'PNGDATA' >"$T/pl/a.png" && printf 'secret' >"$T/pl/notes.txt" && printf 'x' >"$T/pl/sub/b.png"
+  python3 -I "$REPO/shell/.config/mini_dotfile/plots.py" "$T/pl" >"$T/pl.out" 2>&1 &
+  PLOTS_PID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'http://' "$T/pl.out" 2>/dev/null && break; sleep 0.3; done
+  out="$(python3 -I - "$(grep -o 'http://[^ ]*' "$T/pl.out")" <<'PY'
+import sys, urllib.error, urllib.request
+url = sys.argv[1]
+base = url.rsplit("/", 2)[0]
+def get(u):
+    try:
+        with urllib.request.urlopen(u, timeout=5) as r:
+            return "%d:%s" % (r.status, r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return "%d:" % e.code
+page = get(url)
+print("LOOPBACK=%s" % url.startswith("http://127.0.0.1:"))
+print("PAGE=%s" % (page.startswith("200:") and "a.png" in page and "notes.txt" not in page and "b.png" not in page))
+print("IMG=%s" % get(url + "a.png"))
+print("OTHER=%s" % get(url + "notes.txt"))
+print("SUB=%s" % get(url + "sub/b.png"))
+print("UP=%s" % get(url + "..%2Fpl.out"))
+print("NOTOKEN=%s|%s|%s" % (get(base + "/"), get(base + "/a.png"), get(base + "/wrongtoken/a.png")))
+PY
+)"
+  kill "$PLOTS_PID" 2>/dev/null && wait "$PLOTS_PID" 2>/dev/null
+  expect "plots: serves the folder's images behind the token on the loopback address, nothing else" \
+    $'LOOPBACK=True\nPAGE=True\nIMG=200:PNGDATA\nOTHER=404:\nSUB=404:\nUP=404:\nNOTOKEN=404:|404:|404:' "$out"
+  for sh in bash zsh; do
+    have "$sh" || { skip "$sh: plots" "no $sh"; continue; }
+    expect "$sh: plots is defined and refuses a missing folder" "plots: no such folder: $T/nope" \
+      "$(cd "$T" && env -i HOME="$T/plhome" PATH="$PATH" TERM=dumb "$sh" "$([ "$sh" = zsh ] && echo -f || echo --norc)" -ic "mkdir -p ~/.config/mini_dotfile && ln -sf '$REPO/$RC' ~/.config/mini_dotfile/rc.sh; . '$REPO/$RC'; plots nope" 2>&1 </dev/null | grep '^plots:')"
+  done
+else
+  skip "plots" "needs python3"
+fi
+
 # --- helpers for throwaway homes ---
 H=""
 new_home() { # new_home NAME: fresh HOME with some pre-existing user config
@@ -118,7 +156,7 @@ in_home() { env -i HOME="$H" PATH="${HPATH:-$PATH}" TERM=dumb "$@"; }
 # Globbing, not find: the rocky image has no findutils, and a missing tool must not make checks pass vacuously.
 links() { (cd "$H" && shopt -s globstar dotglob nullglob && for l in **; do [ -L "$l" ] && printf '%s -> %s\n' "$l" "$(readlink "$l")"; done); }
 package_files() { (cd "$REPO/$1" && shopt -s globstar dotglob nullglob && for f in **; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\n' "$f"; done); }
-expect "package file list: 4 files" "4" "$(for p in shell git tmux nvim; do package_files "$p"; done | wc -l | tr -d ' ')"
+expect "package file list: 5 files" "5" "$(for p in shell git tmux nvim; do package_files "$p"; done | wc -l | tr -d ' ')"
 tmux_prefix() {
   local sock="mdf_$$_$RANDOM" out
   out="$(in_home tmux -L "$sock" new-session -d \; show -gv prefix 2>&1)"

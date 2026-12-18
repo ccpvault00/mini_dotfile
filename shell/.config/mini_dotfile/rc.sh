@@ -87,6 +87,12 @@ for name in sys.argv[1:] or [0]:  # 0 = stdin
 }
 
 # --- Shared-server helpers ---
+# plots [folder]: the folder's images in a browser, newest first (loopback only, random token in the URL; reach it with
+# `ssh -L`). The script sits beside this file in the clone; -I keeps a planted module in the current folder out.
+plots() {
+  command -v python3 >/dev/null 2>&1 || { echo "plots: needs python3" >&2; return 1; }
+  python3 -I "$(dirname "$(readlink -f "$HOME/.config/mini_dotfile/rc.sh")")/plots.py" "$@"
+}
 # Your own processes, sorted by memory.
 alias myps='ps -u "$USER" -o pid,etime,%cpu,%mem,rss,cmd --sort=-rss | head -20'
 # Who is using the GPUs right now (no-op without nvidia-smi).
