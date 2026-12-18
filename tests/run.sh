@@ -118,7 +118,8 @@ def get(u):
         return "%d:" % e.code
 page = get(url)
 print("LOOPBACK=%s" % url.startswith("http://127.0.0.1:"))
-print("PAGE=%s" % (page.startswith("200:") and "a.png" in page and "notes.txt" not in page and "b.png" not in page))
+print("PAGE=%s" % (page.startswith("200:") and "list.json" in page and "http-equiv" not in page))
+print("LIST=%s" % __import__("re").sub(r"[0-9]{6,}", "T", get(url + "list.json")))
 print("IMG=%s" % get(url + "a.png"))
 print("OTHER=%s" % get(url + "notes.txt"))
 print("SUB=%s" % get(url + "sub/b.png"))
@@ -133,7 +134,7 @@ PY
   kill "$PLOTS2_PID" 2>/dev/null && wait "$PLOTS2_PID" 2>/dev/null
   kill "$PLOTS_PID" 2>/dev/null && wait "$PLOTS_PID" 2>/dev/null
   expect "plots: serves the folder's images behind the token on the loopback address, nothing else" \
-    $'LOOPBACK=True\nPAGE=True\nIMG=200:PNGDATA\nOTHER=404:\nSUB=404:\nUP=404:\nNOTOKEN=404:|404:|404:' "$out"
+    $'LOOPBACK=True\nPAGE=True\nLIST=200:[{"name": "a.png", "mtime": T}]\nIMG=200:PNGDATA\nOTHER=404:\nSUB=404:\nUP=404:\nNOTOKEN=404:|404:|404:' "$out"
   port_of() { grep -o 'http://[^ ]*' "$1" | cut -d: -f3 | cut -d/ -f1; }
   expect "plots: a taken port means another port and a warning" "yes" \
     "$(grep -q "WARNING: port $(port_of "$T/pl.out") is taken" "$T/pl2.out" && [ -n "$(port_of "$T/pl2.out")" ] && [ "$(port_of "$T/pl2.out")" != "$(port_of "$T/pl.out")" ] && echo yes)"

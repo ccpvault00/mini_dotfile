@@ -1,4 +1,7 @@
-"""plots [folder]: show the images of a folder in a browser, newest first; the page reloads every 5 s.
+"""plots [folder]: show the images of a folder in a browser: one large plot, the others as a strip on the right.
+
+The page asks for the file list every 2 s and changes only when a file did, so nothing flickers; it follows the newest
+plot until another one is picked (click, or the arrow keys).
 
 It listens on the loopback address only, and every URL starts with a random token: other users of the machine can
 reach the port but cannot guess the path. Bring the port to your own browser with `ssh -L`.
@@ -6,8 +9,8 @@ Only image files directly in the folder are served; nothing else, no subfolders,
 Python 3.6 or newer, standard library only.
 """
 import hmac
-import html
 import http.server
+import json
 import mimetypes
 import os
 import secrets
@@ -16,9 +19,70 @@ import sys
 import urllib.parse
 
 EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf")
-PAGE = """<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>plots</title>
-<style>body{font-family:sans-serif;margin:1em;background:#fafafa}img{max-width:100%%;border:1px solid #ccc;background:#fff}
-h3{margin:1.2em 0 .3em;font-weight:normal}</style><p>%s, newest first</p>%s"""
+PAGE = """<!doctype html><meta charset="utf-8"><title>plots</title>
+<style>
+html,body{height:100%;margin:0}
+body{display:flex;font-family:sans-serif;background:#fff;color:#333}
+#main{flex:1;min-width:0;display:flex;flex-direction:column}
+#bar{padding:6px 12px;font-size:14px;border-bottom:1px solid #ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar a{margin-left:1em}
+#view{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+#view img{max-width:100%;max-height:100%;object-fit:contain}
+#side{width:190px;overflow-y:auto;background:#f0f0f0;border-left:1px solid #ccc;padding:6px;box-sizing:border-box}
+.t{margin-bottom:8px;padding:4px;border:2px solid transparent;border-radius:4px;background:#fff;cursor:pointer;font-size:11px;word-break:break-all}
+.t.on{border-color:#3b82f6}
+.t img{display:block;width:100%;margin-bottom:2px}
+</style>
+<div id="main"><div id="bar"></div><div id="view"></div></div><div id="side"></div>
+<script>
+var items = [], last = "", picked = null, follow = true;
+var bar = document.getElementById("bar"), view = document.getElementById("view"), side = document.getElementById("side");
+function url(it) { return encodeURIComponent(it.name) + "?t=" + it.mtime; }
+function isPdf(it) { return /\\.pdf$/i.test(it.name); }
+function el(tag, text) { var e = document.createElement(tag); if (text) e.textContent = text; return e; }
+function show() {
+  var it = items.filter(function (i) { return i.name === picked; })[0];
+  bar.textContent = ""; view.textContent = "";
+  if (!it) { bar.textContent = "no images yet"; return; }
+  bar.appendChild(el("b", it.name));
+  bar.appendChild(el("span", "  (" + (items.indexOf(it) + 1) + " of " + items.length + ", newest first)"));
+  var a = el("a", "open alone"); a.href = url(it); a.target = "_blank"; bar.appendChild(a);
+  if (isPdf(it)) { var p = el("a", "PDF: open " + it.name); p.href = url(it); p.target = "_blank"; view.appendChild(p); }
+  else { var img = el("img"); img.src = url(it); view.appendChild(img); }
+  Array.prototype.forEach.call(side.children, function (t) { t.className = t.dataset.name === picked ? "t on" : "t"; });
+}
+function pick(name, byUser) {
+  picked = name;
+  if (byUser) follow = items.length > 0 && name === items[0].name;
+  show();
+  var on = side.querySelector(".on"); if (on && byUser) on.scrollIntoView({block: "nearest"});
+}
+function build() {
+  side.textContent = "";
+  items.forEach(function (it) {
+    var t = el("div"); t.className = "t"; t.dataset.name = it.name;
+    if (!isPdf(it)) { var img = el("img"); img.src = url(it); t.appendChild(img); }
+    t.appendChild(el("span", it.name));
+    t.onclick = function () { pick(it.name, true); };
+    side.appendChild(t);
+  });
+  var still = items.some(function (i) { return i.name === picked; });
+  pick(items.length && (follow || !still) ? items[0].name : picked, false);
+}
+function poll() {
+  fetch("list.json", {cache: "no-store"}).then(function (r) { return r.text(); }).then(function (text) {
+    if (text !== last) { last = text; items = JSON.parse(text); build(); }
+  }).catch(function () {});
+}
+document.addEventListener("keydown", function (e) {
+  var step = (e.key === "ArrowDown" || e.key === "ArrowRight") ? 1 : (e.key === "ArrowUp" || e.key === "ArrowLeft") ? -1 : 0;
+  if (!step || !items.length) return;
+  var i = items.map(function (x) { return x.name; }).indexOf(picked) + step;
+  pick(items[Math.max(0, Math.min(items.length - 1, i))].name, true);
+  e.preventDefault();
+});
+poll(); setInterval(poll, 2000);
+</script>"""
 
 
 def images(folder):
@@ -54,13 +118,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = parts[2]
         listed = images(self.folder)
         if name == "":
-            items = []
-            for found, mtime in listed:
-                link = "%s?t=%d" % (urllib.parse.quote(found), mtime)
-                shown = '<a href="%s">open</a>' % link if found.lower().endswith(".pdf") else '<img src="%s">' % link
-                items.append("<h3>%s</h3>%s" % (html.escape(found), shown))
-            body = PAGE % (html.escape(self.folder), "".join(items) or "<p>no images yet</p>")
-            return self.reply(200, "text/html; charset=utf-8", body.encode())
+            return self.reply(200, "text/html; charset=utf-8", PAGE.encode())
+        if name == "list.json":
+            rows = [{"name": found, "mtime": int(mtime * 1000)} for found, mtime in listed]
+            return self.reply(200, "application/json", json.dumps(rows).encode())
         if name not in [found for found, _ in listed]:  # only names from the listing: no path can leave the folder
             return self.reply(404, "text/plain", b"")
         with open(os.path.join(self.folder, name), "rb") as handle:
