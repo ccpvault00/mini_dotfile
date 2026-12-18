@@ -47,10 +47,11 @@ privacy_hits() {
   (cd "$REPO" && shopt -s globstar dotglob nullglob && for f in **; do
     if [ ! -f "$f" ] || [ -L "$f" ]; then continue; fi
     case "$f" in tests/run.sh | LICENSE) continue ;; esac # this file holds the patterns; LICENSE the copyright line
-    grep -n -I -E \
+    # the loopback address is nobody's: it is taken out before the search, so another address on the same line still shows
+    sed 's/\b127\.0\.0\.1\b/loopback/g' "$f" 2>/dev/null | grep -n -I -E \
       -e '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' \
       -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' \
-      -e '/home/[a-z_][a-z0-9_.-]*' -e '/Users/[A-Za-z]' -e '\.ts\.net\b' "$f" 2>/dev/null |
+      -e '/home/[a-z_][a-z0-9_.-]*' -e '/Users/[A-Za-z]' -e '\.ts\.net\b' |
       grep -v -E 'you@example\.(org|com)|t@example\.com|users\.noreply\.github\.com' |
       sed "s|^|$f:|"
   done)

@@ -245,6 +245,16 @@ require('lazy').setup({
             map('n', '<Enter>', '<Plug>RDSendLine', { buffer = true, desc = 'R: send line' })
             map('v', '<Enter>', '<Plug>RSendSelection', { buffer = true, desc = 'R: send selection' })
           end,
+          -- Plots: where the R package httpgd is installed, start it. It serves the plots on 127.0.0.1 behind a random
+          -- token and prints the URL; `ssh -L` brings the port to a browser. The port is fixed per user so one forward keeps
+          -- working, but httpgd kills R when its port is taken, so the port is tried here first (0 = any free one).
+          after_R_start = function()
+            local port, s = 40000 + vim.uv.os_get_passwd().uid % 20000, vim.uv.new_tcp()
+            local free = s:bind('127.0.0.1', port) == 0 and s:listen(1, function() end) == 0
+            s:close()
+            local r = 'if (requireNamespace("httpgd", quietly = TRUE) && !"unigd" %%in%% names(dev.list())) httpgd::hgd(port = %d)'
+            vim.schedule(function() require('r.send').cmd(r:format(free and port or 0)) end)
+          end,
         },
         R_args = { '--quiet', '--no-save' },
         rconsole_width = 80,
