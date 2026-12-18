@@ -81,8 +81,11 @@ def main():
     port = 20000 + os.getuid() % 20000  # the same port every time for one user, so one ssh forward keeps working
     try:
         server = Server(("127.0.0.1", port), Handler)
-    except OSError:  # taken, e.g. by a second `plots`: any free port
+    except OSError:  # taken by a second `plots`, or by another user who guessed the number: any free port, said loudly
         server = Server(("127.0.0.1", 0), Handler)
+        print("plots: WARNING: port %d is taken by another program, so this one uses port %d.\n"
+              "  An ssh forward to %d reaches that other program: forward the new port before you open the URL,\n"
+              "  or the token in it goes to the wrong place." % (port, server.server_address[1], port))
     print("plots of %s at:\n  http://127.0.0.1:%d/%s/\nCtrl+C stops it." % (Handler.folder, server.server_address[1], Handler.token))
     sys.stdout.flush()
     try:

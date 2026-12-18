@@ -254,6 +254,8 @@ require('lazy').setup({
             s:close()
             local r = 'if (requireNamespace("httpgd", quietly = TRUE) && !"unigd" %%in%% names(dev.list())) httpgd::hgd(port = %d)'
             vim.schedule(function() require('r.send').cmd(r:format(free and port or 0)) end)
+            -- A forward to the usual port would hand the token in the URL to whoever holds that port.
+            if not free then vim.notify(('Plots: port %d is taken by another program; forward the port in the URL R prints, not %d.'):format(port, port), vim.log.levels.WARN) end
           end,
         },
         R_args = { '--quiet', '--no-save' },

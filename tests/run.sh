@@ -126,9 +126,17 @@ print("UP=%s" % get(url + "..%2Fpl.out"))
 print("NOTOKEN=%s|%s|%s" % (get(base + "/"), get(base + "/a.png"), get(base + "/wrongtoken/a.png")))
 PY
 )"
+  # a second one while the first holds the port: another port, and a warning that the usual forward is the wrong one
+  python3 -I "$REPO/shell/.config/mini_dotfile/plots.py" "$T/pl" >"$T/pl2.out" 2>&1 &
+  PLOTS2_PID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'http://' "$T/pl2.out" 2>/dev/null && break; sleep 0.3; done
+  kill "$PLOTS2_PID" 2>/dev/null && wait "$PLOTS2_PID" 2>/dev/null
   kill "$PLOTS_PID" 2>/dev/null && wait "$PLOTS_PID" 2>/dev/null
   expect "plots: serves the folder's images behind the token on the loopback address, nothing else" \
     $'LOOPBACK=True\nPAGE=True\nIMG=200:PNGDATA\nOTHER=404:\nSUB=404:\nUP=404:\nNOTOKEN=404:|404:|404:' "$out"
+  port_of() { grep -o 'http://[^ ]*' "$1" | cut -d: -f3 | cut -d/ -f1; }
+  expect "plots: a taken port means another port and a warning" "yes" \
+    "$(grep -q "WARNING: port $(port_of "$T/pl.out") is taken" "$T/pl2.out" && [ -n "$(port_of "$T/pl2.out")" ] && [ "$(port_of "$T/pl2.out")" != "$(port_of "$T/pl.out")" ] && echo yes)"
   for sh in bash zsh; do
     have "$sh" || { skip "$sh: plots" "no $sh"; continue; }
     expect "$sh: plots is defined and refuses a missing folder" "plots: no such folder: $T/nope" \
